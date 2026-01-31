@@ -1,0 +1,1 @@
+ C:\\Users\\vangl\\Desktop\\App\ Dev\\sizeseeker_flutter\\.dart_tool\\flutter_build\\95094795a8a0c58bbe2b21b739f8d550\\dart_build_result.json: 

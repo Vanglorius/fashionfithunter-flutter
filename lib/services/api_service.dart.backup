@@ -1,0 +1,330 @@
+import 'package:dio/dio.dart';
+import '../core/config/app_config.dart';
+import '../models/user.dart';
+import '../models/size_profile.dart';
+import '../models/item.dart';
+import '../models/retailer.dart';
+import 'storage_service.dart';
+
+class ApiService {
+  static final Dio _dio = Dio(
+    BaseOptions(
+      baseUrl: AppConfig.apiBaseUrl,
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 30),
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    ),
+  );
+  
+  // Setup interceptors for auth and error handling
+  static void setupInterceptors() {
+    _dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) async {
+          // Add auth token to requests
+          final token = await StorageService.getAccessToken();
+          if (token != null) {
+            options.headers['Authorization'] = 'Bearer $token';
+          }
+          
+          if (AppConfig.enableDebugLogging) {
+            print('🌐 ${options.method} ${options.path}');
+          }
+          
+          handler.next(options);
+        },
+        onResponse: (response, handler) {
+          if (AppConfig.enableDebugLogging) {
+            print('✅ ${response.statusCode} ${response.requestOptions.path}');
+          }
+          handler.next(response);
+        },
+        onError: (error, handler) async {
+          if (AppConfig.enableDebugLogging) {
+            print('❌ ${error.response?.statusCode} ${error.requestOptions.path}');
+          }
+          
+          // Handle 401 Unauthorized - token expired
+          if (error.response?.statusCode == 401) {
+            try {
+              // Attempt to refresh token
+              final refreshed = await _refreshToken();
+              if (refreshed) {
+                // Retry the original request
+                final opts = Options(
+                  method: error.requestOptions.method,
+                  headers: error.requestOptions.headers,
+                );
+                final cloneReq = await _dio.request(
+                  error.requestOptions.path,
+                  options: opts,
+                  data: error.requestOptions.data,
+                  queryParameters: error.requestOptions.queryParameters,
+                );
+                return handler.resolve(cloneReq);
+              }
+            } catch (e) {
+              // Refresh failed, logout user
+              await StorageService.clearTokens();
+            }
+          }
+          
+          handler.next(error);
+        },
+      ),
+    );
+  }
+  
+  // Auth endpoints
+  static Future<AuthResponse> login(String email, String password) async {
+    final response = await _dio.post('/auth/login', data: {
+      'email': email,
+      'password': password,
+    });
+    
+    final authResponse = AuthResponse.fromJson(response.data);
+    await StorageService.saveTokens(
+      authResponse.accessToken,
+      authResponse.refreshToken,
+    );
+    await StorageService.saveUserId(authResponse.user.id);
+    
+    return authResponse;
+  }
+  
+  static Future<AuthResponse> register({
+    required String email,
+    required String password,
+    String? fullName,
+  }) async {
+    final response = await _dio.post('/auth/register', data: {
+      'email': email,
+      'password': password,
+      if (fullName != null) 'full_name': fullName,
+    });
+    
+    final authResponse = AuthResponse.fromJson(response.data);
+    await StorageService.saveTokens(
+      authResponse.accessToken,
+      authResponse.refreshToken,
+    );
+    await StorageService.saveUserId(authResponse.user.id);
+    
+    return authResponse;
+  }
+  
+  static Future<void> logout() async {
+    try {
+      await _dio.post('/auth/logout');
+    } catch (e) {
+      // Ignore errors on logout
+    }
+    await StorageService.clearTokens();
+  }
+  
+  static Future<bool> _refreshToken() async {
+    try {
+      final refreshToken = await StorageService.getRefreshToken();
+      if (refreshToken == null) return false;
+      
+      final response = await _dio.post('/auth/refresh-token', data: {
+        'refresh_token': refreshToken,
+      });
+      
+      final accessToken = response.data['access_token'] as String;
+      await StorageService.saveAccessToken(accessToken);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  
+  // User endpoints
+  static Future<User> getCurrentUser() async {
+    final response = await _dio.get('/users/me');
+    return User.fromJson(response.data);
+  }
+  
+  static Future<User> updateUser(Map<String, dynamic> data) async {
+    final response = await _dio.put('/users/me', data: data);
+    return User.fromJson(response.data);
+  }
+  
+  // Size Profile endpoints
+  static Future<List<SizeProfile>> getProfiles() async {
+    final response = await _dio.get('/profiles');
+    return (response.data as List)
+        .map((json) => SizeProfile.fromJson(json))
+        .toList();
+  }
+  
+  static Future<SizeProfile> getProfile(String profileId) async {
+    final response = await _dio.get('/profiles/$profileId');
+    return SizeProfile.fromJson(response.data);
+  }
+  
+  static Future<SizeProfile> getDefaultProfile() async {
+    final profiles = await getProfiles();
+    return profiles.firstWhere(
+      (p) => p.isDefault,
+      orElse: () => profiles.first,
+    );
+  }
+  
+  static Future<SizeProfile> createProfile(SizeProfileInput input) async {
+    final response = await _dio.post('/profiles', data: input.toJson());
+    final profile = SizeProfile.fromJson(response.data);
+    
+    if (input.isDefault == true) {
+      await StorageService.saveDefaultProfileId(profile.id);
+    }
+    
+    return profile;
+  }
+  
+  static Future<SizeProfile> updateProfile(
+    String profileId,
+    SizeProfileInput input,
+  ) async {
+    final response = await _dio.put('/profiles/$profileId', data: input.toJson());
+    return SizeProfile.fromJson(response.data);
+  }
+  
+  static Future<void> deleteProfile(String profileId) async {
+    await _dio.delete('/profiles/$profileId');
+  }
+  
+  // Items endpoints
+  static Future<ItemsResponse> getItems({
+    String? profileId,
+    String? category,
+    double? minPrice,
+    double? maxPrice,
+    int? minDiscount,
+    List<String>? retailers,
+    List<String>? brands,
+    bool? inStock,
+    bool? onSale,
+    String? sort,
+    int page = 1,
+    int perPage = 20,
+  }) async {
+    final response = await _dio.get('/items', queryParameters: {
+      if (profileId != null) 'profile_id': profileId,
+      if (category != null) 'category': category,
+      if (minPrice != null) 'min_price': minPrice,
+      if (maxPrice != null) 'max_price': maxPrice,
+      if (minDiscount != null) 'min_discount': minDiscount,
+      if (retailers != null) 'retailers': retailers.join(','),
+      if (brands != null) 'brands': brands.join(','),
+      if (inStock != null) 'in_stock': inStock,
+      if (onSale != null) 'on_sale': onSale,
+      if (sort != null) 'sort': sort,
+      'page': page,
+      'per_page': perPage,
+    });
+    
+    return ItemsResponse.fromJson(response.data);
+  }
+  
+  static Future<Item> getItem(String itemId) async {
+    final response = await _dio.get('/items/$itemId');
+    return Item.fromJson(response.data);
+  }
+  
+  static Future<ItemsResponse> searchItems({
+    required String query,
+    String? profileId,
+    String? category,
+    int page = 1,
+    int perPage = 20,
+  }) async {
+    final response = await _dio.get('/search', queryParameters: {
+      'q': query,
+      if (profileId != null) 'profile_id': profileId,
+      if (category != null) 'category': category,
+      'page': page,
+      'per_page': perPage,
+    });
+    
+    return ItemsResponse.fromJson(response.data);
+  }
+  
+  static Future<ItemsResponse> getHotDeals({
+    String? profileId,
+    int limit = 10,
+  }) async {
+    final response = await _dio.get('/items/deals', queryParameters: {
+      if (profileId != null) 'profile_id': profileId,
+      'limit': limit,
+    });
+    
+    return ItemsResponse.fromJson(response.data);
+  }
+  
+  static Future<ItemsResponse> getNewArrivals({
+    String? profileId,
+    int limit = 10,
+  }) async {
+    final response = await _dio.get('/items/new', queryParameters: {
+      if (profileId != null) 'profile_id': profileId,
+      'limit': limit,
+    });
+    
+    return ItemsResponse.fromJson(response.data);
+  }
+  
+  // Favorites endpoints
+  static Future<List<Item>> getFavorites() async {
+    final response = await _dio.get('/favorites');
+    return (response.data['items'] as List)
+        .map((json) => Item.fromJson(json))
+        .toList();
+  }
+  
+  static Future<void> addToFavorites(String itemId) async {
+    await _dio.post('/favorites', data: {'item_id': itemId});
+  }
+  
+  static Future<void> removeFromFavorites(String itemId) async {
+    await _dio.delete('/favorites/$itemId');
+  }
+  
+  static Future<bool> isFavorite(String itemId) async {
+    try {
+      final favorites = await getFavorites();
+      return favorites.any((item) => item.id == itemId);
+    } catch (e) {
+      return false;
+    }
+  }
+  
+  // Retailers endpoints
+  static Future<RetailersResponse> getRetailers({
+    String? category,
+    int page = 1,
+    int perPage = 100,
+  }) async {
+    final response = await _dio.get('/retailers', queryParameters: {
+      if (category != null) 'category': category,
+      'page': page,
+      'per_page': perPage,
+    });
+    
+    return RetailersResponse.fromJson(response.data);
+  }
+  
+  // Analytics
+  static Future<void> trackEvent(String eventName, Map<String, dynamic> params) async {
+    try {
+      await _dio.post('/analytics/event', data: {
+        'event_type': eventName,
+        'event_data': params,
+      });
+    } catch (e) {
+      // Ignore analytics errors
+    }
+  }
+}

@@ -1,0 +1,77 @@
+name: sizeseeker
+description: Find your size, every time. The app for hard-to-find sizes.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  
+  # State Management
+  flutter_riverpod: ^2.4.0
+  riverpod_annotation: ^2.3.0
+  
+  # Networking
+  dio: ^5.3.0
+  http: ^1.1.0
+  
+  # Storage
+  shared_preferences: ^2.2.0
+  flutter_secure_storage: ^9.0.0
+  
+  # Firebase (Disabled temporarily - causing version conflicts)
+  # firebase_core: ^2.15.0
+  # firebase_messaging: ^14.6.5
+  # firebase_analytics: ^10.4.5
+  
+  # UI Components
+  cached_network_image: ^3.2.3
+  shimmer: ^3.0.0
+  flutter_svg: ^2.0.7
+  
+  # Utils
+  intl: ^0.18.1
+  url_launcher: ^6.1.12
+  share_plus: ^7.0.2
+  
+  # Charts
+  fl_chart: ^0.63.0
+  
+  # Payments
+  in_app_purchase: ^3.1.7
+  
+  # Icons
+  cupertino_icons: ^1.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^2.0.0
+  
+  # Code Generation
+  build_runner: ^2.4.0
+  riverpod_generator: ^2.3.0
+  freezed: ^2.4.1
+  json_serializable: ^6.7.1
+
+flutter:
+  uses-material-design: true
+  
+  assets:
+    - assets/images/
+    - assets/icons/
+    - assets/logo.png
+  
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-Bold.ttf
+          weight: 700
